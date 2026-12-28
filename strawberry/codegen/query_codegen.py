@@ -32,6 +32,12 @@ from graphql import (
     StringValueNode,
     VariableNode,
     parse,
+    validate,
+)
+from graphql.validation import (
+    FieldsOnCorrectTypeRule,
+    KnownFragmentNamesRule,
+    KnownTypeNamesRule,
 )
 
 from strawberry.types.base import (
@@ -50,6 +56,7 @@ from strawberry.types.unset import UNSET
 from strawberry.utils.str_converters import capitalize_first, to_camel_case
 
 from .exceptions import (
+    InvalidOperationError,
     MultipleOperationsProvidedError,
     NoOperationNameProvidedError,
     NoOperationProvidedError,
@@ -120,7 +127,8 @@ class CodegenResult:
 
 
 class HasSelectionSet(Protocol):
-    selection_set: SelectionSetNode | None
+    @property
+    def selection_set(self) -> SelectionSetNode | None: ...
 
 
 def _get_field_name(field: StrawberryField) -> str:
@@ -210,6 +218,46 @@ def _get_deps(t: GraphQLType) -> Iterable[GraphQLType]:
     else:
         # Want to make sure that all types are covered.
         raise ValueError(f"Unknown GraphQLType: {t}")  # noqa: TRY004
+
+
+def _get_fragment_spread_names(selection_set: SelectionSetNode | None) -> Iterable[str]:
+    """Get the names of all the fragments spread anywhere in `selection_set`."""
+    if selection_set is None:
+        return
+
+    for selection in selection_set.selections:
+        if isinstance(selection, FragmentSpreadNode):
+            yield selection.name.value
+        elif isinstance(selection, (FieldNode, InlineFragmentNode)):
+            yield from _get_fragment_spread_names(selection.selection_set)
+
+
+def _sort_fragments_by_dependency(
+    fragments: Iterable[FragmentDefinitionNode],
+) -> list[FragmentDefinitionNode]:
+    """Order `fragments` so that each one comes after the fragments it spreads.
+
+    GraphQL doesn't care about the order fragments are defined in, but a spread
+    can only be resolved once the spread fragment's type has been collected.
+    """
+    fragments_by_name = {fragment.name.value: fragment for fragment in fragments}
+    ordered: list[FragmentDefinitionNode] = []
+    visited: set[str] = set()
+
+    def visit(fragment: FragmentDefinitionNode) -> None:
+        if fragment.name.value in visited:
+            return
+
+        visited.add(fragment.name.value)
+        for name in _get_fragment_spread_names(fragment.selection_set):
+            if name in fragments_by_name:
+                visit(fragments_by_name[name])
+        ordered.append(fragment)
+
+    for fragment in fragments_by_name.values():
+        visit(fragment)
+
+    return ordered
 
 
 _TYPE_TO_GRAPHQL_TYPE = {
@@ -329,6 +377,8 @@ class QueryCodegen:
         if operation.name is None:
             raise NoOperationNameProvidedError
 
+        self._validate(ast)
+
         # Look for any free-floating fragments and create types out of them
         # These types can then be referenced and included later via the
         # fragment spread operator.
@@ -340,6 +390,18 @@ class QueryCodegen:
 
         return result
 
+    def _validate(self, ast: DocumentNode) -> None:
+        # Only check what code generation relies on, so documents that use
+        # client-side directives or leave variables unused keep working.
+        errors = validate(
+            self.schema._schema,
+            ast,
+            [FieldsOnCorrectTypeRule, KnownFragmentNamesRule, KnownTypeNamesRule],
+        )
+
+        if errors:
+            raise InvalidOperationError(errors)
+
     def _collect_type(self, type_: GraphQLType) -> None:
         if type_ in self.types:
             return
@@ -347,7 +409,7 @@ class QueryCodegen:
         self.types.append(type_)
 
     def _populate_fragment_types(self, ast: DocumentNode) -> None:
-        fragment_definitions = (
+        fragment_definitions = _sort_fragments_by_dependency(
             definition
             for definition in ast.definitions
             if isinstance(definition, FragmentDefinitionNode)
@@ -386,6 +448,9 @@ class QueryCodegen:
             )
 
         if isinstance(selection, InlineFragmentNode):
+            assert selection.type_condition is not None, (
+                "Inline fragments without a type condition are not supported"
+            )
             return GraphQLInlineFragment(
                 selection.type_condition.name.value,
                 self._convert_selection_set(selection.selection_set),
@@ -564,9 +629,14 @@ class QueryCodegen:
         type_: GraphQLType
 
         if isinstance(strawberry_type, StrawberryOptional):
-            return GraphQLOptional(
-                self._collect_type_from_strawberry_type(strawberry_type.of_type)
-            )
+            of_type = self._collect_type_from_strawberry_type(strawberry_type.of_type)
+
+            # `strawberry.Maybe[X | None]` is an optional wrapping an optional,
+            # but in GraphQL it's a single nullable `X`.
+            if isinstance(of_type, GraphQLOptional):
+                return of_type
+
+            return GraphQLOptional(of_type)
 
         if isinstance(strawberry_type, StrawberryList):
             return GraphQLList(
@@ -840,6 +910,9 @@ class QueryCodegen:
         all_common_fields_typename = all(f.name == "__typename" for f in common_fields)
 
         for fragment in fragments:
+            assert fragment.type_condition is not None, (
+                "Inline fragments without a type condition are not supported"
+            )
             type_condition_name = fragment.type_condition.name.value
             fragment_class_name = class_name + type_condition_name
 

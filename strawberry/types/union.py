@@ -23,10 +23,12 @@ from strawberry.exceptions import (
 )
 from strawberry.exceptions.handler import should_use_rich_exceptions
 from strawberry.types.base import (
+    StrawberryObjectDefinition,
     StrawberryOptional,
     StrawberryType,
     has_object_definition,
 )
+from strawberry.types.cast import get_cast_type_name
 from strawberry.types.lazy_type import LazyType
 
 if TYPE_CHECKING:
@@ -53,11 +55,13 @@ class StrawberryUnion(StrawberryType):
         type_annotations: tuple[StrawberryAnnotation, ...] = (),
         description: str | None = None,
         directives: Iterable[object] = (),
+        print_definition: bool = True,
     ) -> None:
         self.graphql_name = name
         self.type_annotations = type_annotations
         self.description = description
         self.directives = tuple(directives)
+        self.print_definition = print_definition
         self._source_file = None
         self._source_line = None
         self.concrete_of: StrawberryUnion | None = None
@@ -69,13 +73,21 @@ class StrawberryUnion(StrawberryType):
                     self.graphql_name == other.graphql_name
                     and self.type_annotations == other.type_annotations
                     and self.description == other.description
+                    and self.print_definition == other.print_definition
                 )
             return False
 
         return super().__eq__(other)
 
     def __hash__(self) -> int:
-        return hash((self.graphql_name, self.type_annotations, self.description))
+        return hash(
+            (
+                self.graphql_name,
+                self.type_annotations,
+                self.description,
+                self.print_definition,
+            )
+        )
 
     def __or__(self, other: StrawberryType | type) -> StrawberryType:
         # TODO: this will be removed in future versions, you should
@@ -135,23 +147,23 @@ class StrawberryUnion(StrawberryType):
         new_types = []
 
         for type_ in self.types:
-            new_type: StrawberryType | type
+            new_type: StrawberryType | type = type_
 
             if has_object_definition(type_):
                 type_definition = type_.__strawberry_definition__
 
                 if type_definition.is_graphql_generic:
                     new_type = type_definition.copy_with(type_var_map)
-            if isinstance(type_, StrawberryType) and type_.is_graphql_generic:
+            elif isinstance(type_, StrawberryType) and type_.is_graphql_generic:
                 new_type = type_.copy_with(type_var_map)
-            else:
-                new_type = type_
 
             new_types.append(new_type)
 
         new_union = StrawberryUnion(
             type_annotations=tuple(map(StrawberryAnnotation, new_types)),
             description=self.description,
+            directives=self.directives,
+            print_definition=self.print_definition,
         )
         new_union.concrete_of = self
 
@@ -171,7 +183,15 @@ class StrawberryUnion(StrawberryType):
         ) -> str:
             assert isinstance(type_, GraphQLUnionType)
 
-            from strawberry.types.base import StrawberryObjectDefinition
+            # objects cast with `strawberry.cast` resolve to the type they're cast
+            # to, as they're usually not instances of it. A cast to none of the
+            # union's types (e.g. a cast to an interface) is ignored
+            if (
+                cast_type_name := get_cast_type_name(
+                    root, type_.types, type_map, info.field_name
+                )
+            ) is not None:
+                return cast_type_name
 
             # If the type given is not an Object type, try resolving using `is_type_of`
             # defined on the union's inner types
@@ -249,6 +269,7 @@ def union(
     *,
     description: str | None = None,
     directives: Iterable[object] = (),
+    print_definition: bool = True,
 ) -> StrawberryUnion:
     """Creates a new named Union type.
 
@@ -256,6 +277,7 @@ def union(
         name: The GraphQL name of the Union type.
         description: The GraphQL description of the Union type.
         directives: The directives to attach to the Union type.
+        print_definition: Whether the type is printed in the SDL. It stays part of the schema, available to introspection and execution, when it is False.
 
     Example usages:
 
@@ -279,6 +301,7 @@ def union(
         name=name,
         description=description,
         directives=directives,
+        print_definition=print_definition,
     )
 
     if should_use_rich_exceptions():

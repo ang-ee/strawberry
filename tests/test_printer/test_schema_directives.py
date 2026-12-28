@@ -1,5 +1,5 @@
 import textwrap
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Annotated, Any
 
 import strawberry
@@ -9,7 +9,6 @@ from strawberry.printer import print_schema
 from strawberry.schema.config import StrawberryConfig
 from strawberry.schema_directive import Location
 from strawberry.types.unset import UNSET
-from tests.conftest import skip_if_gql_32
 
 
 def test_print_simple_directive():
@@ -60,7 +59,6 @@ def test_print_directive_with_name():
     assert print_schema(schema) == textwrap.dedent(expected_output).strip()
 
 
-@skip_if_gql_32("formatting is different in gql 3.2")
 def test_directive_on_types():
     @strawberry.input
     class SensitiveValue:
@@ -341,7 +339,6 @@ def test_prints_multiple_directives_on_schema():
     assert print_schema(schema) == textwrap.dedent(expected_output).strip()
 
 
-@skip_if_gql_32("formatting is different in gql 3.2")
 def test_prints_with_types():
     @strawberry.input
     class SensitiveConfiguration:
@@ -402,7 +399,7 @@ def test_prints_with_scalar():
 
 def test_prints_with_enum():
     @strawberry.enum
-    class Reason(str, Enum):
+    class Reason(StrEnum):
         EXAMPLE = "example"
 
         __slots__ = ()
@@ -607,7 +604,7 @@ def test_print_directive_on_enum():
         reason: str
 
     @strawberry.enum(directives=[Sensitive(reason="example")])
-    class SomeEnum(str, Enum):
+    class SomeEnum(StrEnum):
         EXAMPLE = "example"
 
         __slots__ = ()
@@ -846,7 +843,6 @@ def test_print_directive_on_argument_with_description():
     assert print_schema(schema) == textwrap.dedent(expected_output).strip()
 
 
-@skip_if_gql_32("formatting is different in gql 3.2")
 def test_print_directive_with_unset_value():
     @strawberry.input
     class FooInput:
@@ -883,7 +879,6 @@ def test_print_directive_with_unset_value():
     assert print_schema(schema) == textwrap.dedent(expected_output).strip()
 
 
-@skip_if_gql_32("formatting is different in gql 3.2")
 def test_print_directive_with_snake_case_arguments():
     @strawberry.input
     class FooInput:

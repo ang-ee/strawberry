@@ -56,7 +56,6 @@ if TYPE_CHECKING:
         GraphQLArgument,
         GraphQLEnumType,
         GraphQLEnumValue,
-        GraphQLInterfaceType,
         GraphQLNamedType,
         GraphQLScalarType,
         GraphQLType,
@@ -448,11 +447,9 @@ def _print_interface(type_: Any, schema: BaseSchema, *, extras: PrintExtras) -> 
 
 
 def print_input_value(name: str, arg: GraphQLArgument | GraphQLInputField) -> str:
-    default_ast = ast_from_value(
-        arg.default_value,
-        arg.type,
-        isinstance(arg, GraphQLInputField),
-    )
+    # the schema converter already omits the fields of input type defaults that
+    # don't need to be printed
+    default_ast = ast_from_value(arg.default_value, arg.type)
     arg_decl = f"{name}: {arg.type}"
     if default_ast:
         arg_decl += f" = {print_ast(default_ast)}"
@@ -684,11 +681,7 @@ def _get_schema_type_names(schema: BaseSchema) -> set[str]:
         stack.extend(getattr(named_type, "interfaces", ()))
         stack.extend(getattr(named_type, "types", ()))
         if is_interface_type(named_type):
-            stack.extend(
-                graphql_schema.get_possible_types(
-                    cast("GraphQLInterfaceType", named_type)
-                )
-            )
+            stack.extend(graphql_schema.get_possible_types(named_type))
 
         for field in getattr(named_type, "fields", {}).values():
             stack.append(field.type)

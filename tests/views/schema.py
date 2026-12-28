@@ -5,7 +5,6 @@ from enum import Enum
 from typing import Any
 
 from graphql import GraphQLError
-from graphql.version import VersionInfo, version_info
 
 import strawberry
 from strawberry.extensions import SchemaExtension
@@ -222,6 +221,16 @@ class Subscription:
             Subscription.active_infinity_subscriptions -= 1
 
     @strawberry.subscription
+    async def yield_once_and_wait(self, message: str) -> AsyncGenerator[str, None]:
+        Subscription.active_infinity_subscriptions += 1
+
+        try:
+            yield message
+            await asyncio.Event().wait()
+        finally:
+            Subscription.active_infinity_subscriptions -= 1
+
+    @strawberry.subscription
     async def context(self, info: strawberry.Info) -> AsyncGenerator[str, None]:
         yield info.context["custom_value"]
 
@@ -333,9 +342,5 @@ schema = Schema(
     mutation=Mutation,
     subscription=Subscription,
     extensions=[MyExtension],
-    config=StrawberryConfig(
-        enable_experimental_incremental_execution=(
-            version_info >= VersionInfo.from_str("3.3.0a0")
-        )
-    ),
+    config=StrawberryConfig(enable_experimental_incremental_execution=True),
 )

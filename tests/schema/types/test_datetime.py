@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 
 import dateutil.tz
 import pytest
@@ -6,19 +6,18 @@ from graphql import GraphQLError
 
 import strawberry
 from strawberry.types.execution import ExecutionResult
-from strawberry.utils import IS_GQL_32
 
 
 @pytest.mark.parametrize(
     ("typing", "instance", "serialized"),
     [
-        (datetime.date, datetime.date(2019, 10, 25), "2019-10-25"),
+        (dt.date, dt.date(2019, 10, 25), "2019-10-25"),
         (
-            datetime.datetime,
-            datetime.datetime(2019, 10, 25, 13, 37),
+            dt.datetime,
+            dt.datetime(2019, 10, 25, 13, 37),
             "2019-10-25T13:37:00",
         ),
-        (datetime.time, datetime.time(13, 37), "13:37:00"),
+        (dt.time, dt.time(13, 37), "13:37:00"),
     ],
 )
 def test_serialization(typing, instance, serialized):
@@ -39,20 +38,20 @@ def test_serialization(typing, instance, serialized):
 @pytest.mark.parametrize(
     ("typing", "name", "instance", "serialized"),
     [
-        (datetime.date, "Date", datetime.date(2019, 10, 25), "2019-10-25"),
+        (dt.date, "Date", dt.date(2019, 10, 25), "2019-10-25"),
         (
-            datetime.datetime,
+            dt.datetime,
             "DateTime",
-            datetime.datetime(2019, 10, 25, 13, 37),
+            dt.datetime(2019, 10, 25, 13, 37),
             "2019-10-25T13:37:00",
         ),
         (
-            datetime.datetime,
+            dt.datetime,
             "DateTime",
-            datetime.datetime(2019, 10, 25, 13, 37, tzinfo=dateutil.tz.tzutc()),
+            dt.datetime(2019, 10, 25, 13, 37, tzinfo=dateutil.tz.tzutc()),
             "2019-10-25T13:37:00Z",
         ),
-        (datetime.time, "Time", datetime.time(13, 37), "13:37:00"),
+        (dt.time, "Time", dt.time(13, 37), "13:37:00"),
     ],
 )
 def test_deserialization(typing, name, instance, serialized):
@@ -79,13 +78,13 @@ def test_deserialization(typing, name, instance, serialized):
 @pytest.mark.parametrize(
     ("typing", "instance", "serialized"),
     [
-        (datetime.date, datetime.date(2019, 10, 25), "2019-10-25"),
+        (dt.date, dt.date(2019, 10, 25), "2019-10-25"),
         (
-            datetime.datetime,
-            datetime.datetime(2019, 10, 25, 13, 37),
+            dt.datetime,
+            dt.datetime(2019, 10, 25, 13, 37),
             "2019-10-25T13:37:00",
         ),
-        (datetime.time, datetime.time(13, 37), "13:37:00"),
+        (dt.time, dt.time(13, 37), "13:37:00"),
     ],
 )
 def test_deserialization_with_parse_literal(typing, instance, serialized):
@@ -117,10 +116,8 @@ def execute_mutation(value) -> ExecutionResult:
     @strawberry.type
     class Mutation:
         @strawberry.mutation
-        def datetime_input(
-            self, datetime_input: datetime.datetime
-        ) -> datetime.datetime:
-            assert isinstance(datetime_input, datetime.datetime)
+        def datetime_input(self, datetime_input: dt.datetime) -> dt.datetime:
+            assert isinstance(datetime_input, dt.datetime)
             return datetime_input
 
     schema = strawberry.Schema(query=Query, mutation=Mutation)
@@ -165,10 +162,7 @@ def test_serialization_error_message_for_incorrect_datetime_string():
     result = execute_mutation("2021-13-01T09:00:00")
     assert result.errors
     expected_message = (
-        "Variable '$value' got invalid value '2021-13-01T09:00:00'; Value cannot "
-        'represent a DateTime: "2021-13-01T09:00:00". month must be in 1..12'
-        if IS_GQL_32
-        else "Variable '$value' has invalid value: Value cannot represent a "
+        "Variable '$value' has invalid value: Value cannot represent a "
         'DateTime: "2021-13-01T09:00:00". month must be in 1..12'
     )
     assert result.errors[0].message.startswith(

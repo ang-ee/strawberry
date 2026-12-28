@@ -33,12 +33,23 @@ Directives = dict[str, Arguments]
 Selection = Union["SelectedField", "FragmentSpread", "InlineFragment"]
 
 
+def get_variable_values(info: GraphQLResolveInfo) -> dict[str, Any]:
+    """Return the coerced variable values of the operation.
+
+    Strawberry's executor exposes the plain coerced dict, while graphql-core's
+    own executor (e.g. a custom `execution_context_class` not based on
+    Strawberry's) passes its `VariableValues` container.
+    """
+    variable_values: Any = info.variable_values
+    return getattr(variable_values, "coerced", variable_values)
+
+
 def convert_value(info: GraphQLResolveInfo, node: GQLValueNode) -> Any:
     """Return useful value from any node."""
     if isinstance(node, GQLVariableNode):
         # Look up variable
         name = node.name.value
-        return info.variable_values.get(name)
+        return get_variable_values(info).get(name)
     if isinstance(node, GQLListValueNode):
         return [convert_value(info, value) for value in node.values]
     if isinstance(node, GQLObjectValueNode):
@@ -64,18 +75,32 @@ def convert_directives(
     }
 
 
+FragmentSelections = dict[str, list[Selection]]
+
+
 def convert_selections(
-    info: GraphQLResolveInfo, field_nodes: Collection[GQLFieldNode]
+    info: GraphQLResolveInfo,
+    field_nodes: Collection[GQLFieldNode],
+    fragments: FragmentSelections | None = None,
 ) -> list[Selection]:
-    """Return typed `Selection` based on node type."""
+    """Return typed `Selection` based on node type.
+
+    `fragments` memoises the converted selections of every named fragment met
+    so far, so a fragment is converted once per call and shared by all of its
+    spreads. Converting it again for every spread would take exponential time
+    on a document whose fragments spread each other more than once.
+    """
+    if fragments is None:
+        fragments = {}
+
     selections: list[Selection] = []
     for node in field_nodes:
         if isinstance(node, GQLFieldNode):
-            selections.append(SelectedField.from_node(info, node))
+            selections.append(SelectedField.from_node(info, node, fragments))
         elif isinstance(node, GQLInlineFragmentNode):
-            selections.append(InlineFragment.from_node(info, node))
+            selections.append(InlineFragment.from_node(info, node, fragments))
         elif isinstance(node, GQLFragmentSpreadNode):
-            selections.append(FragmentSpread.from_node(info, node))
+            selections.append(FragmentSpread.from_node(info, node, fragments))
         else:
             raise TypeError(f"Unknown node type: {node}")
 
@@ -96,17 +121,24 @@ class FragmentSpread:
         cls,
         info: GraphQLResolveInfo,
         node: GQLFragmentSpreadNode,
+        fragments: FragmentSelections | None = None,
     ) -> FragmentSpread:
+        if fragments is None:
+            fragments = {}
+
         # Look up fragment
         name = node.name.value
         fragment = info.fragments[name]
+        if name not in fragments:
+            # Validation rejects fragment cycles, so this recursion terminates
+            fragments[name] = convert_selections(
+                info, getattr(fragment.selection_set, "selections", []), fragments
+            )
         return cls(
             name=name,
             directives=convert_directives(info, node.directives),
             type_condition=fragment.type_condition.name.value,
-            selections=convert_selections(
-                info, getattr(fragment.selection_set, "selections", [])
-            ),
+            selections=fragments[name],
         )
 
 
@@ -114,7 +146,9 @@ class FragmentSpread:
 class InlineFragment:
     """Wrapper for a InlineFragmentNode."""
 
-    type_condition: str
+    # `None` for inline fragments without a type condition, e.g.
+    # `... @include(if: $flag) { field }`.
+    type_condition: str | None
     selections: list[Selection]
     directives: Directives
 
@@ -123,11 +157,14 @@ class InlineFragment:
         cls,
         info: GraphQLResolveInfo,
         node: GQLInlineFragmentNode,
+        fragments: FragmentSelections | None = None,
     ) -> InlineFragment:
         return cls(
-            type_condition=node.type_condition.name.value,
+            type_condition=(
+                node.type_condition.name.value if node.type_condition else None
+            ),
             selections=convert_selections(
-                info, getattr(node.selection_set, "selections", [])
+                info, getattr(node.selection_set, "selections", []), fragments
             ),
             directives=convert_directives(info, node.directives),
         )
@@ -144,14 +181,19 @@ class SelectedField:
     alias: str | None = None
 
     @classmethod
-    def from_node(cls, info: GraphQLResolveInfo, node: GQLFieldNode) -> SelectedField:
+    def from_node(
+        cls,
+        info: GraphQLResolveInfo,
+        node: GQLFieldNode,
+        fragments: FragmentSelections | None = None,
+    ) -> SelectedField:
         return cls(
             name=node.name.value,
             directives=convert_directives(info, node.directives),
             alias=getattr(node.alias, "value", None),
             arguments=convert_arguments(info, node.arguments),
             selections=convert_selections(
-                info, getattr(node.selection_set, "selections", [])
+                info, getattr(node.selection_set, "selections", []), fragments
             ),
         )
 
