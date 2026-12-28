@@ -64,7 +64,11 @@ from strawberry.schema.types.scalar import (
     DEFAULT_SCALAR_REGISTRY,
     _make_scalar_type,
 )
-from strawberry.types.arguments import StrawberryArgument, convert_arguments
+from strawberry.types.arguments import (
+    ExtendedInputValue,
+    StrawberryArgument,
+    convert_arguments,
+)
 from strawberry.types.base import (
     StrawberryList,
     StrawberryMaybe,
@@ -80,6 +84,7 @@ from strawberry.types.enum import StrawberryEnumDefinition, has_enum_definition
 from strawberry.types.field import UNRESOLVED
 from strawberry.types.lazy_type import LazyType
 from strawberry.types.maybe import Some
+from strawberry.types.object_type import _wrap_dataclass
 from strawberry.types.private import is_private
 from strawberry.types.scalar import ScalarWrapper, scalar
 from strawberry.types.union import StrawberryUnion
@@ -843,6 +848,8 @@ class GraphQLCoreConverter:
         type_definition = object_type.__strawberry_definition__  # type: ignore
 
         type_name = self.config.name_converter.from_type(type_definition)
+        base_definition = type_definition
+        type_definition = self._extend(type_name, base_definition)
 
         # Don't reevaluate known types
         cached_type = self.type_map.get(type_name, None)
@@ -875,6 +882,14 @@ class GraphQLCoreConverter:
             if type_definition.is_input and type_definition.is_one_of
             else None
         )
+
+        if type_definition is not base_definition:
+            check_value = out_type
+
+            def out_type(value: dict[str, Any]) -> ExtendedInputValue:
+                if check_value:
+                    check_value(value)
+                return ExtendedInputValue(value, type_definition)
 
         graphql_object_type = GraphQLInputObjectType(
             name=type_name,
@@ -1039,7 +1054,7 @@ class GraphQLCoreConverter:
             for extension in extensions
         ]
 
-    def _extend_object(
+    def _extend(
         self, name: str, object_type: StrawberryObjectDefinition
     ) -> StrawberryObjectDefinition:
         """Return the type with the fields of its extensions, for this schema only."""
@@ -1082,13 +1097,18 @@ class GraphQLCoreConverter:
             interfaces=interfaces,
             directives=directives,
         )
+        if object_type.is_input:
+            origins = (e.origin for e in self.type_extensions[name])
+            extended.origin = _wrap_dataclass(
+                type(object_type.origin.__name__, (object_type.origin, *origins), {})
+            )
         self._extended_types[name] = object_type, extended
         return extended
 
     def from_object(self, object_type: StrawberryObjectDefinition) -> GraphQLObjectType:
         # TODO: Use StrawberryObjectType when it's implemented in another PR
         object_type_name = self.config.name_converter.from_type(object_type)
-        object_type = self._extend_object(object_type_name, object_type)
+        object_type = self._extend(object_type_name, object_type)
 
         # Don't reevaluate known types
         cached_type = self.type_map.get(object_type_name, None)

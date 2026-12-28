@@ -129,3 +129,89 @@ def test_extension_of_a_type_the_schema_does_not_define():
     schema = strawberry.Schema(Query, types=[AuthorBooks])
 
     assert "extend type Author {" in str(schema)
+
+
+@strawberry.input
+class Filter:
+    title: str = ""
+    both: "list[Filter] | None" = None
+
+
+@strawberry.input(name="Filter", extend=True)
+class RatingFilter:
+    rating: int
+    stars: int = 3
+
+
+@strawberry.type
+class Search:
+    @strawberry.field
+    def search(self, where: Filter) -> str:
+        return f"{type(where).__name__} {vars(where)}"
+
+    @strawberry.field
+    def ratings(self, where: Filter) -> list[int]:
+        assert isinstance(where, Filter)
+        return [where.rating, where.stars, *(w.rating for w in where.both or [])]
+
+
+def test_adds_fields_to_an_input():
+    schema = strawberry.Schema(Search, types=[RatingFilter])
+
+    assert textwrap.dedent(
+        """\
+            input Filter {
+              title: String! = ""
+              both: [Filter!] = null
+              rating: Int!
+              stars: Int! = 3
+            }"""
+    ) in str(schema)
+    result = schema.execute_sync(
+        "query ($w: Filter!) { ratings(where: $w) }",
+        variable_values={"w": {"rating": 4, "both": [{"rating": 5}]}},
+    )
+    assert not result.errors
+    assert result.data == {"ratings": [4, 3, 5]}
+    assert schema.execute_sync("{ ratings(where: {rating: 1, stars: 2}) }").data == {
+        "ratings": [1, 2]
+    }
+
+
+def test_input_extension_only_changes_its_own_schema():
+    strawberry.Schema(Search, types=[RatingFilter])
+    plain = strawberry.Schema(Search)
+
+    assert "rating:" not in str(plain)
+    assert "rating" not in plain.execute_sync("{ search(where: {}) }").data["search"]
+
+
+def test_extends_a_one_of_input():
+    @strawberry.input(one_of=True)
+    class Target:
+        note: str | None = strawberry.UNSET
+
+    @strawberry.input(name="Target", extend=True)
+    class FolderTarget:
+        folder: str | None = strawberry.UNSET
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def show(self, target: Target) -> str:
+            return target.folder or target.note
+
+    schema = strawberry.Schema(Query, types=[FolderTarget])
+
+    result = schema.execute_sync('{ show(target: {folder: "a"}) }')
+    assert result.data == {"show": "a"}
+    assert schema.execute_sync('{ show(target: {folder: "a", note: "b"}) }').errors
+
+
+def test_refuses_to_extend_a_missing_input():
+    @strawberry.input(name="Missing", extend=True)
+    class Extra:
+        a: int
+
+    with pytest.raises(TypeError, match="Extra extends the input Missing"):
+        strawberry.Schema(Query, types=[Extra])

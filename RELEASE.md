@@ -2,8 +2,9 @@
 release type: minor
 ---
 
-An object type can now get fields, interfaces and directives from
-`@strawberry.type(name="...", extend=True)` classes passed to `Schema(types=[...])`:
+A class can now add fields to an object or input type with the same name, by using
+`extend=True` and being passed to `Schema(types=[...])`. This lets an optional
+module extend a type without the type knowing about it:
 
 ```python
 @strawberry.type
@@ -20,3 +21,6 @@ class BookReviews:
 
 schema = strawberry.Schema(query=Query, types=[BookReviews])
 ```
+
+`Book` then has both fields in this schema, and only there. `strawberry.input` has
+the same option.

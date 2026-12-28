@@ -308,12 +308,7 @@ class StrawberryGraphQLCoreExecutionContext(BaseGraphQLExecutionContext):
 
 def _is_type_extension(type_: Any) -> TypeGuard[type[WithStrawberryObjectDefinition]]:
     definition = get_object_definition(type_)
-    return (
-        definition is not None
-        and definition.extend
-        and not definition.is_input
-        and not definition.is_interface
-    )
+    return definition is not None and definition.extend and not definition.is_interface
 
 
 class Schema(BaseSchema):
@@ -535,6 +530,11 @@ class Schema(BaseSchema):
         # All the types have been converted by now. An extension of a type that isn't
         # one of them, e.g. one from another subgraph, is a type of its own.
         for extension in self.schema_converter.get_unused_type_extensions():
+            if extension.is_input:
+                raise TypeError(
+                    f"{extension.origin.__name__} extends the input {extension.name}, "
+                    "which this schema doesn't have"
+                )
             graphql_type = self.schema_converter.from_object(extension)
             graphql_types.append(graphql_type)
             collector.add_graphql_types([graphql_type])
